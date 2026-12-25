@@ -34,6 +34,28 @@ def _extract_int(text: str) -> int | None:
     return int(match.group()) if match else None
 
 
+_PRICE_MARKERS = (
+    "rp", "idr", "usd", "$", "€", "£",
+    "/bln", "/thn", "/mo", "/yr", "/month", "/year",
+    "sekali bayar",
+)
+
+
+def _looks_like_price(text: str) -> bool:
+    """True kalau teks lebih mirip harga paket (mis. "Rp240.000", "Rp8.800
+    /bln") daripada angka stat dashboard (mis. "3", "Active: 2") - supaya
+    harga produk di sidebar/katalog publik tidak ke-anggap stat dashboard
+    yang valid (lihat has_generic_dashboard_stats)."""
+    lowered = text.lower()
+    if any(marker in lowered for marker in _PRICE_MARKERS):
+        return True
+    # Angka berformat ribuan (titik/koma tiap 3 digit, mis. "240.000") khas
+    # harga, bukan stat dashboard yang biasanya angka polos kecil.
+    if re.search(r"\d{1,3}[.,]\d{3}", text):
+        return True
+    return False
+
+
 async def _read_active_stat(container) -> int | None:
     """Pola WHMCS Portugis dkk: judul & angka total digabung di <h4>/.title
     ("Serviços 1"), tapi angka yang BENERAN dipakai ada di baris terpisah
@@ -308,6 +330,8 @@ async def has_generic_dashboard_stats(page, limit: int = 2) -> bool:
         try:
             text = await el.inner_text()
         except Exception:
+            continue
+        if _looks_like_price(text):
             continue
         digits = _extract_int(text)
         if digits:
