@@ -52,13 +52,19 @@ class MdcpClient:
 
     def list_files(self, category: str, folder: str | None, page_size: int = 100) -> list[dict]:
         """Satu halaman file tersedia, mulai dari yang paling lama."""
+        print(Fore.CYAN + f"[*] MDCP: minta daftar file (category={category}, folder={folder})...")
         params = {"category": category, "folder": folder, "order": "oldest", "page_size": page_size}
-        return self._request("GET", "/files", params=params).json()["items"]
+        items = self._request("GET", "/files", params=params).json()["items"]
+        print(Fore.CYAN + f"[*] MDCP: daftar file diterima ({len(items)} item)")
+        return items
 
     def insert_rows(self, rows: list[dict]) -> list[dict]:
         """Titip data ke Tabel Data Host. Tabel ditentukan oleh API key-nya
         sendiri (key tabel, bukan key Files di atas)."""
-        return self._request("POST", "/tables/rows", json={"rows": rows}).json()
+        print(Fore.CYAN + f"[*] MDCP: kirim {len(rows)} baris ke Tabel Data Host...")
+        result = self._request("POST", "/tables/rows", json={"rows": rows}).json()
+        print(Fore.CYAN + "[*] MDCP: baris diterima panel")
+        return result
 
     def download(self, file: dict, folder: str | Path) -> Path:
         """Download, verifikasi checksum, simpan, lalu confirm. Nama diberi
@@ -70,6 +76,7 @@ class MdcpClient:
         partial = target.with_name(target.name + ".part")
         digest = hashlib.sha256()
 
+        print(Fore.CYAN + f"[*] MDCP: download {file.get('name')} (id={file['id'][:8]})...")
         with self._request("GET", f"/files/{file['id']}/download", stream=True) as response:
             transfer = response.headers["X-Transfer-ID"]
             try:
@@ -84,10 +91,13 @@ class MdcpClient:
                 os.replace(partial, target)
             except Exception as error:
                 partial.unlink(missing_ok=True)
+                print(Fore.YELLOW + f"[!] MDCP: download gagal, lapor fail transfer {transfer}...")
                 self._request("POST", f"/transfers/{transfer}/fail", json={"reason": str(error)[:300]})
                 raise
         # File sudah aman di disk lokal sebelum server diizinkan menghapusnya.
+        print(Fore.CYAN + f"[*] MDCP: file tersimpan di {target}, konfirmasi transfer {transfer}...")
         self._request("POST", f"/transfers/{transfer}/confirm", json={"sha256": digest.hexdigest()})
+        print(Fore.GREEN + f"[*] MDCP: {file.get('name')} selesai (confirmed)")
         return target
 
 
@@ -109,9 +119,12 @@ def send_row_with_retry(
     row = {"url": url, "user": user, "password": password}
     for attempt in range(1, attempts + 1):
         try:
+            print(Fore.CYAN + f"[*] MDCP: kirim baris Tabel Data Host {label} (percobaan {attempt}/{attempts})...")
             client.insert_rows([row])
+            print(Fore.GREEN + f"[*] MDCP: baris {label} terkirim ke Tabel Data Host")
             return True
         except Exception as exc:
+            print(Fore.YELLOW + f"[!] MDCP: percobaan {attempt}/{attempts} gagal kirim baris {label}: {exc}")
             if attempt < attempts:
                 time.sleep(delay)
             else:
