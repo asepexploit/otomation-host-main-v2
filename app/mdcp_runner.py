@@ -39,10 +39,14 @@ def _get_table_client(category: str) -> MdcpClient:
     global _table_client_success, _table_client_ssiapa
     if category == "success":
         if _table_client_success is None:
-            _table_client_success = MdcpClient(MDCP_URL, MDCP_TABLE_KEY_SUCCESS)
+            # Timeout pendek (beda dari default 300s MdcpClient, yang dibuat
+            # untuk transfer file besar) - baris tabel kecil, dan ini dipakai
+            # tiap akun SUKSES/SSIAPA, jadi network lambat/hang tidak boleh
+            # menahan lama meski sudah dilempar ke thread terpisah.
+            _table_client_success = MdcpClient(MDCP_URL, MDCP_TABLE_KEY_SUCCESS, timeout=10)
         return _table_client_success
     if _table_client_ssiapa is None:
-        _table_client_ssiapa = MdcpClient(MDCP_URL, MDCP_TABLE_KEY_SSIAPA)
+        _table_client_ssiapa = MdcpClient(MDCP_URL, MDCP_TABLE_KEY_SSIAPA, timeout=10)
     return _table_client_ssiapa
 
 
