@@ -1,0 +1,315 @@
+"""Deteksi dashboard hosting panel & hitung stat Services/Domains.
+
+4 lapis fallback berurutan, dicoba satu-satu sampai ada yang berhasil
+(tidak saling menggantikan - tiap lapis cuma dicoba kalau lapis
+sebelumnya gagal total):
+
+1. Link WHMCS klasik (`a[href*='action=services']` / `action=domains`).
+2. Scan tile/section lewat judulnya (`.tile`, `.service-section`, dst),
+   cocokkan ke SERVICE_TITLE_KEYWORDS/DOMAIN_TITLE_KEYWORDS (26 lokal
+   WHMCS + sinonim regional - app.selectors).
+3. Card tema modern WHMCS (Lagom next-gen, shadcn-style).
+4. Fallback generik ala tile-finder umum (.rounded-2xl, .hosting-panal,
+   dst) - dipakai kalau 3 lapis di atas sama sekali tidak ketemu apa-apa.
+"""
+
+import re
+
+from app.selectors import (
+    ACTIVE_STAT_SELECTOR,
+    COMBINED_STAT_SELECTOR,
+    DOMAIN_TITLE_KEYWORDS,
+    SERVICE_TITLE_KEYWORDS,
+    STAT_SELECTOR,
+    TILE_SELECTOR,
+    TITLE_SELECTOR,
+    WHMCS_MODERN_CARD_SELECTORS,
+    WHMCS_MODERN_LABEL_SELECTORS,
+    WHMCS_MODERN_STAT_SELECTORS,
+)
+
+
+def _extract_int(text: str) -> int | None:
+    match = re.search(r"\d+", text)
+    return int(match.group()) if match else None
+
+
+async def _read_active_stat(container) -> int | None:
+    """Pola WHMCS Portugis dkk: judul & angka total digabung di <h4>/.title
+    ("Serviços 1"), tapi angka yang BENERAN dipakai ada di baris terpisah
+    "Ativo"/"Aktif" (<p>Ativo <span class="badge">0</span></p>). Dicoba
+    DULUAN sebelum .stat/.title biasa, supaya angka "Ativo" yang dipakai,
+    bukan angka total kepemilikan."""
+    try:
+        active_loc = container.locator(ACTIVE_STAT_SELECTOR)
+        if await active_loc.count() > 0:
+            active_text = (await active_loc.first.text_content() or "").strip()
+            return _extract_int(active_text)
+    except Exception:
+        pass
+    return None
+
+
+async def _detect_via_action_links(page) -> tuple[bool, int, int]:
+    """Lapis 1: link WHMCS klasik `a[href*='action=services']` / 'domains'."""
+    services_count = 0
+    domains_count = 0
+    detected = False
+
+    for href_key, label in (("action=services", "services"), ("action=domains", "domains")):
+        container = None
+        for sel in (
+            f"a.tile[href*='{href_key}']",
+            f".tile:has(a[href*='{href_key}'])",
+            f".service-section:has(a[href*='{href_key}'])",
+            f"div[class*='col']:has(a[href*='{href_key}'])",
+        ):
+            loc = page.locator(sel)
+            if await loc.count() > 0:
+                container = loc.first
+                break
+
+        if not container:
+            continue
+
+        stat_val = await _read_active_stat(container)
+        if stat_val is None:
+            stat_el = container.locator(".stat")
+            if await stat_el.count() > 0:
+                stat_text = (await stat_el.first.inner_text()).strip()
+                stat_val = _extract_int(stat_text) or 0
+            else:
+                title_el = container.locator(".title")
+                if await title_el.count() > 0:
+                    title_text = (await title_el.first.inner_text()).strip()
+                    stat_val = _extract_int(title_text) or 0
+                else:
+                    stat_val = 0
+
+        detected = True
+        if label == "services":
+            services_count = stat_val
+        else:
+            domains_count = stat_val
+
+    return detected, services_count, domains_count
+
+
+async def _detect_via_tile_scan(page) -> tuple[bool, int, int]:
+    """Lapis 2: scan semua `.tile`/`.service-section` (+ varian lain),
+    cocokkan judulnya ke keyword Services/Domains 26-lokal."""
+    services_count = 0
+    domains_count = 0
+    detected = False
+
+    for tile in await page.locator(".tile, .service-section, .a1-tile, .dash-tile").all():
+        try:
+            if not await tile.is_visible():
+                continue
+            title_el = tile.locator(TITLE_SELECTOR)
+            if await title_el.count() == 0:
+                continue
+            title_text = (await title_el.first.inner_text()).strip().lower()
+            if not title_text:
+                continue
+
+            is_service = any(k in title_text for k in SERVICE_TITLE_KEYWORDS)
+            is_domain = any(k in title_text for k in DOMAIN_TITLE_KEYWORDS)
+            if not is_service and not is_domain:
+                continue
+
+            stat_val = await _read_active_stat(tile)
+            if stat_val is None:
+                stat_el = tile.locator(STAT_SELECTOR)
+                if await stat_el.count() > 0:
+                    st = (await stat_el.first.inner_text()).strip()
+                    stat_val = _extract_int(st)
+                if stat_val is None:
+                    stat_val = _extract_int(title_text) or 0
+
+            if is_service:
+                detected = True
+                services_count = stat_val
+            elif is_domain:
+                detected = True
+                domains_count = stat_val
+        except Exception:
+            continue
+
+    return detected, services_count, domains_count
+
+
+async def _parse_modern_card_label(card) -> str:
+    for label_sel in WHMCS_MODERN_LABEL_SELECTORS:
+        loc = card.locator(label_sel).first
+        if await loc.count() == 0:
+            continue
+        try:
+            text = (await loc.inner_text()).strip()
+            if text and len(text) < 80:
+                return text.lower()
+        except Exception:
+            continue
+    return ""
+
+
+async def _parse_modern_card_stat(card) -> int:
+    for stat_sel in WHMCS_MODERN_STAT_SELECTORS:
+        loc = card.locator(stat_sel).first
+        if await loc.count() == 0:
+            continue
+        try:
+            stat_text = (await loc.inner_text()).strip()
+            digits = _extract_int(stat_text)
+            if digits is not None:
+                return digits
+        except Exception:
+            continue
+    return 0
+
+
+async def _detect_via_modern_cards(page) -> tuple[bool, int, int]:
+    """Lapis 3: tema WHMCS modern (Lagom next-gen, shadcn-style) - grid
+    card dengan label + angka (tabular-nums), bukan struktur .tile/.title
+    klasik."""
+    cards = None
+    for card_sel in WHMCS_MODERN_CARD_SELECTORS:
+        loc = page.locator(card_sel)
+        if await loc.count() >= 2:
+            cards = loc
+            break
+    if not cards:
+        return False, 0, 0
+
+    services_count = 0
+    domains_count = 0
+    detected = False
+
+    card_count = await cards.count()
+    for i in range(card_count):
+        card = cards.nth(i)
+        try:
+            if not await card.is_visible():
+                continue
+            label_text = await _parse_modern_card_label(card)
+            if not label_text:
+                continue
+            stat_val = await _parse_modern_card_stat(card)
+
+            if any(k in label_text for k in SERVICE_TITLE_KEYWORDS):
+                detected = True
+                services_count = stat_val
+            elif any(k in label_text for k in DOMAIN_TITLE_KEYWORDS):
+                detected = True
+                domains_count = stat_val
+        except Exception:
+            continue
+
+    return detected, services_count, domains_count
+
+
+async def _find_tile_stat(page, keywords: tuple[str, ...]) -> int | None:
+    """Lapis 4 (fallback generik): cari SATU tile lewat judulnya di
+    selector tile paling umum (TILE_SELECTOR - .rounded-2xl, .hosting-panal,
+    dst), lalu ambil angka stat-nya. Dipakai cuma kalau lapis 1-3 sama
+    sekali tidak ketemu apa-apa."""
+    tiles = page.locator(TILE_SELECTOR)
+    try:
+        tile_count = await tiles.count()
+    except Exception:
+        return None
+
+    for i in range(tile_count):
+        tile = tiles.nth(i)
+        try:
+            if not await tile.is_visible():
+                continue
+            title_text = (await tile.locator(TITLE_SELECTOR).first.text_content() or "").strip().lower()
+        except Exception:
+            continue
+
+        if not any(keyword in title_text for keyword in keywords):
+            continue
+
+        stat_val = await _read_active_stat(tile)
+        if stat_val is not None:
+            return stat_val
+
+        try:
+            stat_text = (await tile.locator(STAT_SELECTOR).first.text_content() or "").strip()
+        except Exception:
+            return _extract_int(title_text) or 0
+
+        digits = _extract_int(stat_text)
+        return digits if digits is not None else (_extract_int(title_text) or 0)
+
+    return None
+
+
+async def _detect_via_generic_tiles(page) -> tuple[bool, int, int]:
+    services = await _find_tile_stat(page, SERVICE_TITLE_KEYWORDS)
+    domains = await _find_tile_stat(page, DOMAIN_TITLE_KEYWORDS)
+    if services is None and domains is None:
+        return False, 0, 0
+    return True, services or 0, domains or 0
+
+
+class DashboardStats:
+    """Hasil deteksi dashboard: terdeteksi atau tidak, plus stat yang ketemu."""
+
+    def __init__(self, panel_detected: bool, services: int, domains: int):
+        self.panel_detected = panel_detected
+        self.services = services
+        self.domains = domains
+
+    @property
+    def has_stats(self) -> bool:
+        return self.services > 0 or self.domains > 0
+
+
+async def detect_dashboard_stats(page) -> DashboardStats:
+    """Jalankan ke-4 lapis berurutan, berhenti di lapis pertama yang
+    berhasil mendeteksi panel (lihat docstring modul)."""
+    try:
+        for detector in (
+            _detect_via_action_links,
+            _detect_via_tile_scan,
+            _detect_via_modern_cards,
+            _detect_via_generic_tiles,
+        ):
+            detected, services, domains = await detector(page)
+            if detected:
+                return DashboardStats(True, services, domains)
+    except Exception:
+        pass
+
+    return DashboardStats(False, 0, 0)
+
+
+async def has_generic_dashboard_stats(page, limit: int = 2) -> bool:
+    """Fallback paling umum: ada angka > 0 di selector stat generik mana
+    pun (dipakai kalau panel bukan WHMCS dan tile Services/Domains tidak
+    ketemu sama sekali)."""
+    try:
+        elements = await page.locator(COMBINED_STAT_SELECTOR).all()
+    except Exception:
+        return False
+
+    checked = 0
+    for el in elements:
+        try:
+            if not await el.is_visible():
+                continue
+        except Exception:
+            continue
+        checked += 1
+        if checked > limit:
+            break
+        try:
+            text = await el.inner_text()
+        except Exception:
+            continue
+        digits = _extract_int(text)
+        if digits:
+            return True
+    return False

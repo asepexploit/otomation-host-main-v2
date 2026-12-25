@@ -1,0 +1,23 @@
+# Secrets
+.env
+
+# Python
+**/.venv/
+**/__pycache__/
+*.pyc
+
+# Checker data (lokal)
+results/
+logs/checked_accounts.txt
+logs/folder_scan_history.json
+logs/tmp/
+logs/tele_data/
+logs/history_search.txt
+logs/folder_downloader*.py
+logs/whm_cve_scan_history.json
+backup/
+
+# Deploy scripts with passwords
+deploy/
+
+docs/
