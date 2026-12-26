@@ -41,6 +41,63 @@ _PRICE_MARKERS = (
 )
 
 
+async def _first_nonempty_text(locator, max_candidates: int = 6, skip_pure_digits: bool = False) -> str:
+    """TITLE_SELECTOR/STAT_SELECTOR SENGAJA gabungan banyak tag beda (h2,
+    h3, h4, h5, h6, dst) via OR - cocok buat macam-macam tema, tapi
+    akibatnya kalau 1 tile punya BEBERAPA elemen yang cocok selector itu,
+    `.first` Playwright ambil yang PALING AWAL di urutan DOM, BUKAN yang
+    paling masuk akal. Nyata ditemukan: tile pakai <h2><i class="ikon">
+    </i></h2> (cuma ikon, teks KOSONG) SEBELUM <h6>Services</h6> (judul
+    asli) - `.first` ambil <h2> yang kosong, title_text jadi "" dan tile
+    itu ke-skip padahal datanya ada. Ambil kandidat pertama yang teksnya
+    TIDAK KOSONG, bukan cuma yang pertama muncul di DOM.
+
+    skip_pure_digits=True (dipakai buat ambil JUDUL, bukan angka) - lewati
+    dulu kandidat yang isinya angka MURNI. Nyata ditemukan: tema lain
+    pakai TAG SAMA (<h6>) buat angka DAN label-nya (beda cuma di class),
+    mis. <h6>10</h6><h6>Domains</h6> - keduanya sama-sama cocok
+    TITLE_SELECTOR (h6). Tanpa guard ini, "10" (angka asli) kepilih
+    duluan dikira judul, "Domains" (judul asli) tidak pernah kebaca."""
+    try:
+        count = await locator.count()
+    except Exception:
+        return ""
+    first_digit_fallback = ""
+    for i in range(min(count, max_candidates)):
+        try:
+            text = (await locator.nth(i).text_content() or "").strip()
+        except Exception:
+            continue
+        if not text:
+            continue
+        if skip_pure_digits and text.isdigit():
+            if not first_digit_fallback:
+                first_digit_fallback = text
+            continue
+        return text
+    return first_digit_fallback
+
+
+async def _first_digit_text(locator, max_candidates: int = 6) -> str:
+    """Kebalikan dari skip_pure_digits=True di atas - cari kandidat yang
+    isinya angka MURNI. Dipakai sebagai fallback kalau STAT_SELECTOR
+    tidak ketemu APA PUN dalam tile (tema yang pakai TAG SAMA buat angka
+    & label, mis. <h6>10</h6><h6>Domains</h6> - keduanya cuma match
+    TITLE_SELECTOR, STAT_SELECTOR tidak match h6 sama sekali)."""
+    try:
+        count = await locator.count()
+    except Exception:
+        return ""
+    for i in range(min(count, max_candidates)):
+        try:
+            text = (await locator.nth(i).text_content() or "").strip()
+        except Exception:
+            continue
+        if text.isdigit():
+            return text
+    return ""
+
+
 def _looks_like_price(text: str) -> bool:
     """True kalau teks lebih mirip harga paket (mis. "Rp240.000", "Rp8.800
     /bln") daripada angka stat dashboard (mis. "3", "Active: 2") - supaya
@@ -72,10 +129,10 @@ async def _read_active_stat(container) -> int | None:
     return None
 
 
-async def _detect_via_action_links(page) -> tuple[bool, int, int]:
+async def _detect_via_action_links(page) -> tuple[bool, int | None, int | None]:
     """Lapis 1: link WHMCS klasik `a[href*='action=services']` / 'domains'."""
-    services_count = 0
-    domains_count = 0
+    services_count: int | None = None
+    domains_count: int | None = None
     detected = False
 
     for href_key, label in (("action=services", "services"), ("action=domains", "domains")):
@@ -106,14 +163,19 @@ async def _detect_via_action_links(page) -> tuple[bool, int, int]:
             stat_el = container.locator(".stat")
             if await stat_el.count() > 0:
                 stat_text = (await stat_el.first.inner_text()).strip()
-                stat_val = _extract_int(stat_text) or 0
-            else:
+                stat_val = _extract_int(stat_text)
+            if stat_val is None:
                 title_el = container.locator(".title")
                 if await title_el.count() > 0:
                     title_text = (await title_el.first.inner_text()).strip()
-                    stat_val = _extract_int(title_text) or 0
-                else:
-                    stat_val = 0
+                    stat_val = _extract_int(title_text)
+
+        # Container KETEMU tapi angkanya tidak ketemu di mana pun -
+        # JANGAN nebak 0 (bahaya kalau akun sebenarnya tidak kosong).
+        # Lewati href_key ini (biarkan None), lapis lain (tile scan,
+        # modern cards, generic tiles) masih punya kesempatan.
+        if stat_val is None:
+            continue
 
         detected = True
         if label == "services":
@@ -124,11 +186,11 @@ async def _detect_via_action_links(page) -> tuple[bool, int, int]:
     return detected, services_count, domains_count
 
 
-async def _detect_via_tile_scan(page) -> tuple[bool, int, int]:
+async def _detect_via_tile_scan(page) -> tuple[bool, int | None, int | None]:
     """Lapis 2: scan semua `.tile`/`.service-section` (+ varian lain),
     cocokkan judulnya ke keyword Services/Domains 26-lokal."""
-    services_count = 0
-    domains_count = 0
+    services_count: int | None = None
+    domains_count: int | None = None
     detected = False
 
     for tile in await page.locator(".tile, .service-section, .a1-tile, .dash-tile").all():
@@ -154,7 +216,13 @@ async def _detect_via_tile_scan(page) -> tuple[bool, int, int]:
                     st = (await stat_el.first.inner_text()).strip()
                     stat_val = _extract_int(st)
                 if stat_val is None:
-                    stat_val = _extract_int(title_text) or 0
+                    stat_val = _extract_int(title_text)
+
+            # Judul cocok tapi angkanya tidak ketemu di mana pun - JANGAN
+            # nebak 0 (bahaya kalau akun sebenarnya tidak kosong). Lewati
+            # tile ini, coba tile lain / lapis lain.
+            if stat_val is None:
+                continue
 
             if is_service:
                 detected = True
@@ -182,7 +250,7 @@ async def _parse_modern_card_label(card) -> str:
     return ""
 
 
-async def _parse_modern_card_stat(card) -> int:
+async def _parse_modern_card_stat(card) -> int | None:
     for stat_sel in WHMCS_MODERN_STAT_SELECTORS:
         loc = card.locator(stat_sel).first
         if await loc.count() == 0:
@@ -194,10 +262,12 @@ async def _parse_modern_card_stat(card) -> int:
                 return digits
         except Exception:
             continue
-    return 0
+    # Label cocok tapi angkanya tidak ketemu - None (tidak tahu), JANGAN
+    # nebak 0 (bahaya kalau akun sebenarnya tidak kosong).
+    return None
 
 
-async def _detect_via_modern_cards(page) -> tuple[bool, int, int]:
+async def _detect_via_modern_cards(page) -> tuple[bool, int | None, int | None]:
     """Lapis 3: tema WHMCS modern (Lagom next-gen, shadcn-style) - grid
     card dengan label + angka (tabular-nums), bukan struktur .tile/.title
     klasik."""
@@ -210,8 +280,8 @@ async def _detect_via_modern_cards(page) -> tuple[bool, int, int]:
     if not cards:
         return False, 0, 0
 
-    services_count = 0
-    domains_count = 0
+    services_count: int | None = None
+    domains_count: int | None = None
     detected = False
 
     card_count = await cards.count()
@@ -224,6 +294,8 @@ async def _detect_via_modern_cards(page) -> tuple[bool, int, int]:
             if not label_text:
                 continue
             stat_val = await _parse_modern_card_stat(card)
+            if stat_val is None:
+                continue
 
             if any(k in label_text for k in SERVICE_TITLE_KEYWORDS):
                 detected = True
@@ -248,19 +320,21 @@ async def _find_tile_stat(page, keywords: tuple[str, ...]) -> int | None:
     except Exception:
         return None
 
-    # Simpan "kandidat lemah" (title cocok TAPI tidak ketemu angka stat
-    # apa pun di dalamnya) - JANGAN langsung dipakai begitu ketemu 1x.
-    # Keyword judul sengaja luas (match "product"/"produk" dkk sebagai
-    # sinonim "service"), jadi di halaman yang JUGA punya konten promosi/
-    # marketing (mis. kartu CTA "Browse Products" tanpa angka apa pun),
-    # tile PROMOSI itu bisa KEBETULAN cocok judulnya DULUAN (urutan DOM)
-    # sebelum tile STAT ASLI ("Services" beneran, isinya angka). Kalau
-    # tile pertama yang cocok judul langsung dipakai apa adanya, hasilnya
-    # 0 PALSU - padahal tile asli di bawahnya punya angka jelas. Jadi:
-    # tile tanpa angka SAMA SEKALI di-skip dulu (coba tile lain), 0 cuma
-    # dipakai sebagai jalan terakhir kalau SELURUH tile yang judulnya
-    # cocok memang tidak ada satu pun yang punya angka.
-    fallback_zero = False
+    # Tile yang judulnya cocok TAPI tidak ketemu angka stat apa pun di
+    # dalamnya di-skip (coba tile lain) alih-alih langsung dipakai apa
+    # adanya. Keyword judul sengaja luas (match "product"/"produk" dkk
+    # sebagai sinonim "service"), jadi di halaman yang JUGA punya konten
+    # promosi/marketing (mis. kartu CTA "Browse Products" tanpa angka
+    # apa pun), tile PROMOSI itu bisa KEBETULAN cocok judulnya DULUAN
+    # (urutan DOM) sebelum tile STAT ASLI ("Services" beneran, isinya
+    # angka).
+    #
+    # Kalau SELURUH tile yang judulnya cocok ternyata tidak ada SATU PUN
+    # yang punya angka, function ini balikin None di akhir - JANGAN
+    # nebak 0. Nebak 0 itu tebakan, bukan data asli, dan kalau akun itu
+    # SEBENARNYA tidak kosong, nebak 0 bikin akun aktif disangka kosong
+    # (bahaya). None (tidak diketahui) lebih aman - caller (DashboardStats
+    # .has_stats) sudah menganggap None = JANGAN anggap kosong.
 
     for i in range(tile_count):
         tile = tiles.nth(i)
@@ -279,11 +353,13 @@ async def _find_tile_stat(page, keywords: tuple[str, ...]) -> int | None:
             # berpuluh detik di halaman dashboard tertentu).
             if await title_el.count() == 0:
                 continue
-            title_text = (await title_el.first.text_content() or "").strip().lower()
+            title_text = (
+                await _first_nonempty_text(title_el, skip_pure_digits=True)
+            ).lower()
         except Exception:
             continue
 
-        if not any(keyword in title_text for keyword in keywords):
+        if not title_text or not any(keyword in title_text for keyword in keywords):
             continue
 
         stat_val = await _read_active_stat(tile)
@@ -296,11 +372,16 @@ async def _find_tile_stat(page, keywords: tuple[str, ...]) -> int | None:
                 title_digit = _extract_int(title_text)
                 if title_digit is not None:
                     return title_digit
-                fallback_zero = True
+                # Tema yang angka & labelnya pakai TAG SAMA (mis.
+                # <h6>10</h6><h6>Domains</h6> - keduanya cuma match
+                # TITLE_SELECTOR, STAT_SELECTOR sama sekali tidak match
+                # h6) - cari angka di antara kandidat title_el.
+                sibling_digit = await _first_digit_text(title_el)
+                if sibling_digit:
+                    return int(sibling_digit)
                 continue
-            stat_text = (await stat_el.first.text_content() or "").strip()
+            stat_text = await _first_nonempty_text(stat_el)
         except Exception:
-            fallback_zero = True
             continue
 
         digits = _extract_int(stat_text)
@@ -309,30 +390,46 @@ async def _find_tile_stat(page, keywords: tuple[str, ...]) -> int | None:
         title_digit = _extract_int(title_text)
         if title_digit is not None:
             return title_digit
-        fallback_zero = True
 
-    return 0 if fallback_zero else None
+    return None
 
 
-async def _detect_via_generic_tiles(page) -> tuple[bool, int, int]:
+async def _detect_via_generic_tiles(page) -> tuple[bool, int | None, int | None]:
     services = await _find_tile_stat(page, SERVICE_TITLE_KEYWORDS)
     domains = await _find_tile_stat(page, DOMAIN_TITLE_KEYWORDS)
     if services is None and domains is None:
         return False, 0, 0
-    return True, services or 0, domains or 0
+    # SENGAJA tidak "services or 0"/"domains or 0" - None (tidak
+    # diketahui) WAJIB tetap None, bukan dipaksa jadi 0. "or 0" dulu
+    # pernah diam-diam buang informasi "tidak tahu" jadi "0 pasti",
+    # bikin DashboardStats.has_stats salah anggap akun aktif sebagai
+    # kosong kalau salah satu stat-nya genuinely tidak terbaca.
+    return True, services, domains
 
 
 class DashboardStats:
-    """Hasil deteksi dashboard: terdeteksi atau tidak, plus stat yang ketemu."""
+    """Hasil deteksi dashboard: terdeteksi atau tidak, plus stat yang
+    ketemu. services/domains None = genuinely tidak terbaca (BUKAN 0) -
+    lihat has_stats di bawah soal kenapa ini dibedakan dengan sengaja."""
 
-    def __init__(self, panel_detected: bool, services: int, domains: int):
+    def __init__(
+        self, panel_detected: bool, services: int | None, domains: int | None
+    ):
         self.panel_detected = panel_detected
         self.services = services
         self.domains = domains
 
     @property
     def has_stats(self) -> bool:
-        return self.services > 0 or self.domains > 0
+        # None = tidak diketahui, BUKAN 0 - JANGAN anggap kosong kalau
+        # genuinely tidak terbaca (bahaya: akun yang sebenarnya aktif
+        # bisa disangka kosong gara-gara nebak 0 yang keliru). Konsisten
+        # dengan stats_are_empty() di Host/modules/dashboard.py.
+        if self.services is None:
+            return True
+        if self.domains is None:
+            return self.services != 0
+        return self.services != 0 or self.domains != 0
 
 
 async def detect_dashboard_stats(page) -> DashboardStats:

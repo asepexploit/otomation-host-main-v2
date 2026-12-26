@@ -500,6 +500,12 @@ _COMBINED_STAT_PARTS = [
     # Custom panel (Turki dkk): class ca-metric/-val/-lbl
     ".ca-metric",
     ".ca-metric-val",
+    # Panel "performance" (coodiv/shufytheme), quick-action button, dan
+    # homepage feature box - ditemukan dari audit teliti 29 demo di
+    # Host/contoh/
+    ".client__area__proforomance__box__body",
+    ".quick-btn",
+    ".homepage-feat",
 ]
 
 COMBINED_STAT_SELECTOR = ", ".join(_COMBINED_STAT_PARTS)
@@ -515,19 +521,26 @@ TILE_SELECTOR = (
     ".dashboard-home-stat, .rounded-2xl, .hosting-panal, .dash-tile, "
     ".card, .card-body, .widget, .panel, .panel-body, .box, .summary-box, "
     ".overview-box, .dashboard-card, .stat-card, "
-    ".nx-ca-stat-tile, .ca-metric"
+    ".nx-ca-stat-tile, .ca-metric, "
+    # ".../box" (bukan "/box__body") SENGAJA tidak dipakai - wrapper
+    # terluarnya juga punya badge lain (mis. "167 Pending Domains") yang
+    # nempel di sebelah kotak statistik, bukan bagian dari kotak itu
+    # sendiri - kalau tile-nya se-wrapper terluar, badge itu ikut ke-scan
+    # jadi stat match dan KETUKAR sama angka statistik aslinya.
+    ".client__area__proforomance__box__body, "
+    ".quick-btn, .homepage-feat"
 )
 STAT_SELECTOR = (
     r".stat, .a1-tile-stat, .tile-stat, h3, .pt-strip__value, .boxttl, "
     r".dashboard-home-stat__value, .text-\[20px\], .host-user, .dash-stat, "
     r".badge, .label, .count, .number, span.value, strong, "
-    r".nx-ca-stat-num, .ca-metric-val"
+    r".nx-ca-stat-num, .ca-metric-val, .qty"
 )
 TITLE_SELECTOR = (
     r".title, .a1-tile-title, .tile-title, h4, h2, .pt-strip__label, "
     r".widgetTitle, .dashboard-home-stat__title, .text-\[10px\], "
     r".card-title, .widget-title, .panel-title, .box-title, h5, h6, "
-    r".nx-ca-stat-label, .ca-metric-lbl"
+    r".nx-ca-stat-label, .ca-metric-lbl, .quick-btn-title, .desc"
 )
 # Layout WHMCS lain (mis. "Serviços 1 / Ativo 0") - judul & angka total
 # digabung di <h4>, angka yang BENERAN dipakai ada di baris "Ativo"/

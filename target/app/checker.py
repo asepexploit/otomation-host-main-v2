@@ -245,7 +245,9 @@ async def process_target(browser, domain, url, username, password, sem, checked_
 
             if whmcs_panel_detected:
                 has_stats = dashboard.has_stats
-                print(Fore.CYAN + f"{tag} WHMCS  -> {domain} | S={services_count} D={domains_count}")
+                s_disp = services_count if services_count is not None else "?"
+                d_disp = domains_count if domains_count is not None else "?"
+                print(Fore.CYAN + f"{tag} WHMCS  -> {domain} | S={s_disp} D={d_disp}")
             else:
                 has_stats = await has_generic_dashboard_stats(page)
 
