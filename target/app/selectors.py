@@ -510,7 +510,7 @@ COMBINED_STAT_SELECTOR = ", ".join(_COMBINED_STAT_PARTS)
 # (.tile/.service-section/.mergecolor) + custom panel (.rounded-2xl,
 # .hosting-panal, dsb, selaras dengan Host/config/dashboard.json).
 TILE_SELECTOR = (
-    ".tile, .a1-tile, .service-section, .service-wrap, .mergecolor, "
+    ".tile, .tile-card, .a1-tile, .service-section, .service-wrap, .mergecolor, "
     ".info-box, .statbox, .pt-strip__item, .dashboard-widget, "
     ".dashboard-home-stat, .rounded-2xl, .hosting-panal, .dash-tile, "
     ".card, .card-body, .widget, .panel, .panel-body, .box, .summary-box, "
