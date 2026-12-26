@@ -1,5 +1,10 @@
 # DataHost — Checker
 
+Di mesin ini, semua isi checker ada di dalam folder `target/` (`app/`, `datahost.py`, `.env`,
+`logs/`, dst). Jalankan semua perintah di bawah dari DALAM folder `target/` — path relatif seperti
+`.env`, `logs/`, `data-folder/` dibaca relatif terhadap working directory saat script dijalankan.
+Struktur `target/` ini cuma lokal; repo GitHub tetap flat seperti di bawah.
+
 Repo GitHub **hanya checker ini** (flat: `app/`, `datahost.py` di root GitHub).
 
 Di Laptop 2, folder ini bernama `laptop1/` di dalam workspace.  
