@@ -313,6 +313,9 @@ ERROR_ALERTS = [
     ".text-danger",
     "div:has-text('incorrect')",
     "div:has-text('failed')",
+    "div:has-text('CAPTCHA verification failed')",
+    "div:has-text('went wrong with your captcha')",
+    "div:has-text('No accounts found')",
 ]
 
 # WHMCS / panel — halaman 2FA setelah password benar (jangan simpan SSIAPA)
@@ -491,6 +494,12 @@ _COMBINED_STAT_PARTS = [
     "[data-slot='card'] span[role='status']",
     "span.tabular-nums[role='status']",
     "span.tabular-nums",
+    # WHMCS "Nexus" theme
+    ".nx-ca-stat-tile",
+    ".nx-ca-stat-num",
+    # Custom panel (Turki dkk): class ca-metric/-val/-lbl
+    ".ca-metric",
+    ".ca-metric-val",
 ]
 
 COMBINED_STAT_SELECTOR = ", ".join(_COMBINED_STAT_PARTS)
@@ -505,17 +514,20 @@ TILE_SELECTOR = (
     ".info-box, .statbox, .pt-strip__item, .dashboard-widget, "
     ".dashboard-home-stat, .rounded-2xl, .hosting-panal, .dash-tile, "
     ".card, .card-body, .widget, .panel, .panel-body, .box, .summary-box, "
-    ".overview-box, .dashboard-card, .stat-card"
+    ".overview-box, .dashboard-card, .stat-card, "
+    ".nx-ca-stat-tile, .ca-metric"
 )
 STAT_SELECTOR = (
     r".stat, .a1-tile-stat, .tile-stat, h3, .pt-strip__value, .boxttl, "
     r".dashboard-home-stat__value, .text-\[20px\], .host-user, .dash-stat, "
-    r".badge, .label, .count, .number, span.value, strong"
+    r".badge, .label, .count, .number, span.value, strong, "
+    r".nx-ca-stat-num, .ca-metric-val"
 )
 TITLE_SELECTOR = (
     r".title, .a1-tile-title, .tile-title, h4, h2, .pt-strip__label, "
     r".widgetTitle, .dashboard-home-stat__title, .text-\[10px\], "
-    r".card-title, .widget-title, .panel-title, .box-title, h5, h6"
+    r".card-title, .widget-title, .panel-title, .box-title, h5, h6, "
+    r".nx-ca-stat-label, .ca-metric-lbl"
 )
 # Layout WHMCS lain (mis. "Serviços 1 / Ativo 0") - judul & angka total
 # digabung di <h4>, angka yang BENERAN dipakai ada di baris "Ativo"/

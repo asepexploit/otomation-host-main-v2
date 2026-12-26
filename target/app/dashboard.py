@@ -246,7 +246,19 @@ async def _find_tile_stat(page, keywords: tuple[str, ...]) -> int | None:
         try:
             if not await tile.is_visible():
                 continue
-            title_text = (await tile.locator(TITLE_SELECTOR).first.text_content() or "").strip().lower()
+            title_el = tile.locator(TITLE_SELECTOR)
+            # WAJIB cek count() dulu - Locator.text_content() Playwright
+            # NUNGGU elemen itu ADA di DOM sampai habis timeout default
+            # (30 detik) kalau count-nya 0, bukan langsung balikin "".
+            # TILE_SELECTOR sengaja generik (.card, .box, .panel, dst)
+            # supaya luas jangkauannya - banyak elemen yang cocok itu
+            # TIDAK PUNYA judul sama sekali di dalamnya, dan tanpa guard
+            # ini tiap tile begitu bikin seluruh proses macet puluhan
+            # detik SENDIRIAN (nyata: ditemukan bikin 1 akun macet
+            # berpuluh detik di halaman dashboard tertentu).
+            if await title_el.count() == 0:
+                continue
+            title_text = (await title_el.first.text_content() or "").strip().lower()
         except Exception:
             continue
 
@@ -258,7 +270,10 @@ async def _find_tile_stat(page, keywords: tuple[str, ...]) -> int | None:
             return stat_val
 
         try:
-            stat_text = (await tile.locator(STAT_SELECTOR).first.text_content() or "").strip()
+            stat_el = tile.locator(STAT_SELECTOR)
+            if await stat_el.count() == 0:
+                return _extract_int(title_text) or 0
+            stat_text = (await stat_el.first.text_content() or "").strip()
         except Exception:
             return _extract_int(title_text) or 0
 
