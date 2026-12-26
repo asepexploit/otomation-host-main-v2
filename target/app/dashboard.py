@@ -79,18 +79,19 @@ async def _detect_via_action_links(page) -> tuple[bool, int, int]:
     detected = False
 
     for href_key, label in (("action=services", "services"), ("action=domains", "domains")):
+        # "div[class*='col...']" SENGAJA DIHAPUS dari daftar di bawah -
+        # 2x kejadian nyata selector itu salah tangkap container yang
+        # kelewat BESAR (bukan 1 tile spesifik): pertama "grid-cols-2"
+        # (util grid Tailwind, pembungkus SELURUH grid), lalu "col-"
+        # ternyata JUGA kena "xl:col-span-8" (util lebar kolom Tailwind,
+        # nempel di section/widget BESAR lain di halaman yang sama -
+        # bukan tile kecil). Lapis 4 (_find_tile_stat, generic tile scan)
+        # sudah cukup akurat jadi fallback-nya, tanpa perlu heuristik ini.
         container = None
         for sel in (
             f"a.tile[href*='{href_key}']",
             f".tile:has(a[href*='{href_key}'])",
             f".service-section:has(a[href*='{href_key}'])",
-            # "col-" (bukan cuma "col") - WAJIB biar tidak kesandung util
-            # class grid modern "grid-cols-2"/"md:grid-cols-3" (Tailwind)
-            # yang nempel di DIV PEMBUNGKUS SELURUH grid tile (bukan 1
-            # tile spesifik) - kalau match, container jadi kelewat besar,
-            # fallback .stat/.title di bawah tidak ketemu, stat jadi 0
-            # ngasal. "col-" masih cocok Bootstrap "col-md-3"/"col-span-2".
-            f"div[class*='col-']:has(a[href*='{href_key}'])",
         ):
             loc = page.locator(sel)
             if await loc.count() > 0:
@@ -247,6 +248,20 @@ async def _find_tile_stat(page, keywords: tuple[str, ...]) -> int | None:
     except Exception:
         return None
 
+    # Simpan "kandidat lemah" (title cocok TAPI tidak ketemu angka stat
+    # apa pun di dalamnya) - JANGAN langsung dipakai begitu ketemu 1x.
+    # Keyword judul sengaja luas (match "product"/"produk" dkk sebagai
+    # sinonim "service"), jadi di halaman yang JUGA punya konten promosi/
+    # marketing (mis. kartu CTA "Browse Products" tanpa angka apa pun),
+    # tile PROMOSI itu bisa KEBETULAN cocok judulnya DULUAN (urutan DOM)
+    # sebelum tile STAT ASLI ("Services" beneran, isinya angka). Kalau
+    # tile pertama yang cocok judul langsung dipakai apa adanya, hasilnya
+    # 0 PALSU - padahal tile asli di bawahnya punya angka jelas. Jadi:
+    # tile tanpa angka SAMA SEKALI di-skip dulu (coba tile lain), 0 cuma
+    # dipakai sebagai jalan terakhir kalau SELURUH tile yang judulnya
+    # cocok memang tidak ada satu pun yang punya angka.
+    fallback_zero = False
+
     for i in range(tile_count):
         tile = tiles.nth(i)
         try:
@@ -278,15 +293,25 @@ async def _find_tile_stat(page, keywords: tuple[str, ...]) -> int | None:
         try:
             stat_el = tile.locator(STAT_SELECTOR)
             if await stat_el.count() == 0:
-                return _extract_int(title_text) or 0
+                title_digit = _extract_int(title_text)
+                if title_digit is not None:
+                    return title_digit
+                fallback_zero = True
+                continue
             stat_text = (await stat_el.first.text_content() or "").strip()
         except Exception:
-            return _extract_int(title_text) or 0
+            fallback_zero = True
+            continue
 
         digits = _extract_int(stat_text)
-        return digits if digits is not None else (_extract_int(title_text) or 0)
+        if digits is not None:
+            return digits
+        title_digit = _extract_int(title_text)
+        if title_digit is not None:
+            return title_digit
+        fallback_zero = True
 
-    return None
+    return 0 if fallback_zero else None
 
 
 async def _detect_via_generic_tiles(page) -> tuple[bool, int, int]:
