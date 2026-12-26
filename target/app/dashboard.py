@@ -84,7 +84,13 @@ async def _detect_via_action_links(page) -> tuple[bool, int, int]:
             f"a.tile[href*='{href_key}']",
             f".tile:has(a[href*='{href_key}'])",
             f".service-section:has(a[href*='{href_key}'])",
-            f"div[class*='col']:has(a[href*='{href_key}'])",
+            # "col-" (bukan cuma "col") - WAJIB biar tidak kesandung util
+            # class grid modern "grid-cols-2"/"md:grid-cols-3" (Tailwind)
+            # yang nempel di DIV PEMBUNGKUS SELURUH grid tile (bukan 1
+            # tile spesifik) - kalau match, container jadi kelewat besar,
+            # fallback .stat/.title di bawah tidak ketemu, stat jadi 0
+            # ngasal. "col-" masih cocok Bootstrap "col-md-3"/"col-span-2".
+            f"div[class*='col-']:has(a[href*='{href_key}'])",
         ):
             loc = page.locator(sel)
             if await loc.count() > 0:
